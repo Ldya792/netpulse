@@ -1,0 +1,125 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  NetPulse alerts stack - a Lambda function triggered by the DynamoDB stream
+  that emails an SNS alert when a probe result is DOWN, plus a CloudWatch alarm
+  that also notifies SNS if the Lambda function itself fails.
+
+Resources:
+  # Keep Lambda logs for 7 days only (keeps CloudWatch Logs cost near zero)
+  AlerterLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/netpulse-alerter
+      RetentionInDays: 7
+
+  # Permissions for the function: least privilege
+  AlerterRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:          # trust policy: only Lambda may use this role
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:                 # read the DynamoDB stream + write CloudWatch logs
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaDynamoDBExecutionRole
+      Policies:
+        - PolicyName: publish-netpulse-alerts
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: sns:Publish
+                Resource: !ImportValue netpulse-alert-topic-arn   # only this one topic
+
+  AlerterFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: AlerterLogGroup
+    Properties:
+      FunctionName: netpulse-alerter
+      Runtime: python3.13
+      Handler: index.handler
+      Role: !GetAtt AlerterRole.Arn
+      Timeout: 30
+      MemorySize: 128
+      Environment:
+        Variables:
+          TOPIC_ARN: !ImportValue netpulse-alert-topic-arn
+      Code:
+        ZipFile: |
+          import json
+          import os
+          import boto3
+
+          sns = boto3.client("sns")
+          TOPIC_ARN = os.environ["TOPIC_ARN"]
+
+
+          def handler(event, context):
+              """Receives new DynamoDB rows and emails an alert for each DOWN result."""
+              sent = 0
+              for record in event.get("Records", []):
+                  if record.get("eventName") != "INSERT":
+                      continue
+                  row = record["dynamodb"].get("NewImage", {})
+                  # DynamoDB stream format: every value is wrapped by type, e.g. {"S": "DOWN"}
+                  if row.get("status", {}).get("S") != "DOWN":
+                      continue
+                  target = row.get("target", {}).get("S", "unknown")
+                  when = row.get("timestamp", {}).get("S", "")
+                  error = row.get("error", {}).get("S", "no details")
+                  message = (
+                      f"NetPulse ALERT: {target} is DOWN\n"
+                      f"Time (UTC): {when}\n"
+                      f"Error: {error}\n"
+                  )
+                  sns.publish(
+                      TopicArn=TOPIC_ARN,
+                      Subject=f"NetPulse: {target} is DOWN"[:100],
+                      Message=message,
+                  )
+                  print(json.dumps({"msg": "alert published", "target": target, "error": error}))
+                  sent += 1
+              return {"alerts_sent": sent}
+
+  # Connects the DynamoDB stream to the function
+  StreamTrigger:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !ImportValue netpulse-table-stream-arn
+      FunctionName: !Ref AlerterFunction
+      StartingPosition: LATEST
+      BatchSize: 10
+      MaximumRetryAttempts: 2
+      # Only DOWN results invoke the function: fewer runs, lower cost
+      FilterCriteria:
+        Filters:
+          - Pattern: '{"eventName": ["INSERT"], "dynamodb": {"NewImage": {"status": {"S": ["DOWN"]}}}}'
+
+  # Watches the watcher: if the alert function fails, email us anyway
+  AlerterErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: netpulse-alerter-errors
+      AlarmDescription: The NetPulse alert Lambda function reported errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref AlerterFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !ImportValue netpulse-alert-topic-arn
+
+Outputs:
+  FunctionName:
+    Value: !Ref AlerterFunction
+  AlarmName:
+    Value: !Ref AlerterErrorsAlarm
