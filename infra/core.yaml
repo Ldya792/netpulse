@@ -1,0 +1,76 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  NetPulse core stack - the always-on, low-cost resources:
+  DynamoDB results table (with a stream for Lambda), ECR image repository,
+  and the SNS alert topic with an email subscription.
+
+Parameters:
+  AlertEmail:
+    Type: String
+    Description: Email address that receives NetPulse DOWN alerts
+
+Resources:
+  # Stores every probe result. target = partition key, timestamp = sort key,
+  # so "latest results for one site" is a single query.
+  ResultsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: netpulse-results
+      AttributeDefinitions:
+        - AttributeName: target
+          AttributeType: S
+        - AttributeName: timestamp
+          AttributeType: S
+      KeySchema:
+        - AttributeName: target
+          KeyType: HASH
+        - AttributeName: timestamp
+          KeyType: RANGE
+      # Provisioned mode with small capacity stays inside the always-free allowance
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: 5
+        WriteCapacityUnits: 5
+      # The stream sends every new item to Lambda (alerting, section 8.0)
+      StreamSpecification:
+        StreamViewType: NEW_IMAGE
+
+  # Private registry for the NetPulse Docker image (section 6.0)
+  ImageRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: netpulse
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      EmptyOnDelete: true   # lets the stack delete cleanly even if images exist
+
+  # Alert messenger: Lambda (and later a CloudWatch alarm) publish here
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: netpulse-alerts
+
+  AlertEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref AlertTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+Outputs:
+  TableName:
+    Value: !Ref ResultsTable
+    Export:
+      Name: netpulse-table-name
+  TableStreamArn:
+    Value: !GetAtt ResultsTable.StreamArn
+    Export:
+      Name: netpulse-table-stream-arn
+  RepositoryUri:
+    Value: !GetAtt ImageRepository.RepositoryUri
+    Export:
+      Name: netpulse-repository-uri
+  AlertTopicArn:
+    Value: !Ref AlertTopic
+    Export:
+      Name: netpulse-alert-topic-arn
