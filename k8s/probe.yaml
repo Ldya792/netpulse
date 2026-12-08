@@ -1,0 +1,57 @@
+# NetPulse probe on Kubernetes: namespace, service account, settings and the Deployment.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: netpulse
+---
+# Pod Identity links this service account to the IAM role netpulse-probe-pod-role
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: probe
+  namespace: netpulse
+---
+# Settings for the probe (the same environment variables you used on your Mac)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: probe-config
+  namespace: netpulse
+data:
+  TARGETS: "google.com,github.com,aws.amazon.com,netpulse-test-down.invalid"
+  INTERVAL_SECONDS: "60"
+  TABLE_NAME: "netpulse-results"
+  AWS_DEFAULT_REGION: "us-east-1"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: netpulse-probe
+  namespace: netpulse
+spec:
+  replicas: 2                      # Kubernetes keeps 2 probe pods running at all times
+  selector:
+    matchLabels:
+      app: netpulse-probe
+  template:
+    metadata:
+      labels:
+        app: netpulse-probe
+    spec:
+      serviceAccountName: probe    # -> IAM role through Pod Identity
+      containers:
+        - name: probe
+          image: IMAGE_PLACEHOLDER # replaced with the ECR image when you apply it
+          envFrom:
+            - configMapRef:
+                name: probe-config
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false

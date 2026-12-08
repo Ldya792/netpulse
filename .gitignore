@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+.DS_Store
+infra/cluster.yaml
+.venv/
+__pycache__/
+.DS_Store
+infra/cluster.yaml
+.venv/
+__pycache__/

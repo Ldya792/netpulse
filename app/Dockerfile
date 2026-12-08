@@ -1,5 +1,6 @@
 # Small official Python image (Debian slim) - includes trusted CA certificates
-FROM python:3.13-slim
+# Pulled from the Amazon ECR Public mirror of the official image (avoids Docker Hub rate limits in CodeBuild)
+FROM public.ecr.aws/docker/library/python:3.13-slim
 
 # Print logs immediately (Kubernetes and CloudWatch read stdout)
 ENV PYTHONUNBUFFERED=1

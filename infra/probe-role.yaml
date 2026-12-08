@@ -1,0 +1,38 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  NetPulse probe role - the IAM role the probe pods use through EKS Pod Identity.
+  It can only write and read items in the netpulse-results table (least privilege).
+
+Resources:
+  ProbeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: netpulse-probe-pod-role
+      AssumeRolePolicyDocument:            # trust policy: only EKS Pod Identity may use this role
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: pods.eks.amazonaws.com
+            Action:
+              - sts:AssumeRole
+              - sts:TagSession
+      Policies:
+        - PolicyName: netpulse-results-table-access
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:GetItem
+                  - dynamodb:Query
+                Resource: !Sub
+                  - arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TableName}
+                  - TableName: !ImportValue netpulse-table-name
+
+Outputs:
+  ProbeRoleArn:
+    Value: !GetAtt ProbeRole.Arn
+    Export:
+      Name: netpulse-probe-role-arn

@@ -1,0 +1,49 @@
+# eksctl cluster definition for NetPulse.
+# The placeholders are filled in from the CloudFormation exports by render-cluster.sh
+apiVersion: eksctl.io/v1alpha5
+kind: ClusterConfig
+
+metadata:
+  name: netpulse
+  region: us-east-1
+
+# Use the VPC built by netpulse-network (network.yaml) instead of letting eksctl create one
+vpc:
+  subnets:
+    private:
+      private-1: { id: __PRIVATE_SUBNET_1__ }
+      private-2: { id: __PRIVATE_SUBNET_2__ }
+    public:
+      public-1: { id: __PUBLIC_SUBNET_1__ }
+      public-2: { id: __PUBLIC_SUBNET_2__ }
+
+addons:
+  - name: eks-pod-identity-agent     # lets pods receive IAM roles (Pod Identity)
+
+# Pod Identity: pods using service account netpulse/probe get the netpulse-probe-pod-role
+iam:
+  podIdentityAssociations:
+    - namespace: netpulse
+      serviceAccountName: probe
+      roleARN: __PROBE_ROLE_ARN__
+
+# Worker nodes: 2 small x86 EC2 instances in the PRIVATE subnets
+managedNodeGroups:
+  - name: probes
+    instanceTypes: ["t3.small"]   # Free plan accounts can only launch Free Tier eligible types
+    spot: false               # On-Demand (Spot was refused on the Free plan)
+    desiredCapacity: 2
+    minSize: 1
+    maxSize: 3
+    volumeSize: 20
+    privateNetworking: true   # no public IPs: nodes live in the private subnets
+
+# Lets the CodeBuild role (from netpulse-cicd) update Deployments in the netpulse namespace only
+accessConfig:
+  accessEntries:
+    - principalARN: __CODEBUILD_ROLE_ARN__
+      accessPolicies:
+        - policyARN: arn:aws:eks::aws:cluster-access-policy/AmazonEKSEditPolicy
+          accessScope:
+            type: namespace
+            namespaces: ["netpulse"]
