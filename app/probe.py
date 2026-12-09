@@ -123,7 +123,7 @@ def log(**fields):
 
 
 def main():
-    log(msg="NetPulse probe started", targets=TARGETS, interval=INTERVAL,
+    log(msg="NetPulse probe started", version="1.1", targets=TARGETS, interval=INTERVAL,
         table=TABLE_NAME or "none (print only)")
     while True:
         for host in TARGETS:

@@ -18,7 +18,7 @@ metadata:
   name: probe-config
   namespace: netpulse
 data:
-  TARGETS: "google.com,github.com,aws.amazon.com,netpulse-test-down.invalid"
+  TARGETS: "google.com,github.com,aws.amazon.com"
   INTERVAL_SECONDS: "60"
   TABLE_NAME: "netpulse-results"
   AWS_DEFAULT_REGION: "us-east-1"
